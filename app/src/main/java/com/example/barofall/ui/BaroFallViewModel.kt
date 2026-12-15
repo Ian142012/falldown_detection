@@ -10,10 +10,14 @@ import com.example.barofall.data.preferences.AppPreferencesRepository
 import com.example.barofall.data.preferences.DeviceRole
 import com.example.barofall.data.sensor.CsvReplaySensorDataSource
 import com.example.barofall.data.sensor.HardwareSensorDataSource
+import com.example.barofall.domain.model.DetectorConfig
 import com.example.barofall.domain.model.HardwareCapabilities
 import com.example.barofall.domain.model.PostureState
 import com.example.barofall.domain.model.SensorFrame
 import com.example.barofall.domain.processor.BarometerMath
+import com.example.barofall.domain.processor.PatternMatcher
+import com.example.barofall.domain.processor.PostureClassifier
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class BaroFallUiState(
     val hardwareCapabilities: HardwareCapabilities = HardwareCapabilities(
@@ -36,6 +41,9 @@ data class BaroFallUiState(
     val currentPressureHpa: Float? = null,
     val currentDeltaHM: Float? = null,
     val currentPosture: PostureState = PostureState.UNKNOWN,
+    val currentConfidence: Float = 0f,
+    val recentPostures: List<PostureState> = emptyList(),
+    val replayExpectedPosture: PostureState = PostureState.UNKNOWN,
     val lastFrame: SensorFrame? = null,
     val availablePatterns: List<String> = emptyList(),
     val selectedPattern: String? = null,
@@ -54,6 +62,8 @@ class BaroFallViewModel(application: Application) : AndroidViewModel(application
     private val hardwareSource = HardwareSensorDataSource(application)
     private val patternLoader = AssetPatternLoader(application)
     private val patternRecorder = PatternRecorder(application)
+    private var classifier = PostureClassifier(DetectorConfig())
+    private var patternMatcher = PatternMatcher.EMPTY
 
     private val _uiState = MutableStateFlow(
         BaroFallUiState(
@@ -82,16 +92,48 @@ class BaroFallViewModel(application: Application) : AndroidViewModel(application
     fun startMonitoring() {
         if (_uiState.value.isMonitoring) return
         stopReplay()
-        _uiState.update { it.copy(isMonitoring = true, statusMessage = "即時感測器監測中") }
+        val prefs = _uiState.value.preferences
+        classifier = PostureClassifier(
+            config = DetectorConfig(
+                fallHeightDropThresholdM = prefs.fallHeightDropThresholdM,
+                alertCountdownSeconds = prefs.alertCountdownSeconds
+            ),
+            patternMatcher = patternMatcher
+        )
+        _uiState.update {
+            it.copy(
+                isMonitoring = true,
+                currentPosture = PostureState.UNKNOWN,
+                currentConfidence = 0f,
+                recentPostures = emptyList(),
+                statusMessage = "即時感測器監測中"
+            )
+        }
         monitorJob = viewModelScope.launch {
             hardwareSource.frames.collect { frame ->
                 val baseP0 = _uiState.value.preferences.basePressureHpa
                 val deltaH = recalculateDeltaH(frame.pressureHpa, baseP0)
-                _uiState.update {
-                    it.copy(
+                val classification = if (baseP0 != null) {
+                    classifier.processFrame(frame, baseP0)
+                } else {
+                    null
+                }
+                _uiState.update { state ->
+                    val newPosture = classification?.posture ?: state.currentPosture
+                    val updatedHistory = if (classification != null &&
+                        classification.posture != state.recentPostures.firstOrNull()
+                    ) {
+                        (listOf(classification.posture) + state.recentPostures).take(5)
+                    } else {
+                        state.recentPostures
+                    }
+                    state.copy(
                         lastFrame = frame,
                         currentPressureHpa = frame.pressureHpa,
-                        currentDeltaHM = deltaH
+                        currentDeltaHM = classification?.smoothedDeltaHM ?: deltaH,
+                        currentPosture = newPosture,
+                        currentConfidence = classification?.confidence ?: state.currentConfidence,
+                        recentPostures = updatedHistory
                     )
                 }
             }
@@ -165,6 +207,14 @@ class BaroFallViewModel(application: Application) : AndroidViewModel(application
                     selectedPattern = state.selectedPattern ?: files.firstOrNull()
                 )
             }
+            val matcher = withContext(Dispatchers.Default) {
+                val sequences = files.mapNotNull { name ->
+                    runCatching { patternLoader.loadPattern(name) }.getOrNull()
+                }
+                PatternMatcher.fromSequences(sequences, DetectorConfig())
+            }
+            patternMatcher = matcher
+            classifier.updatePatternMatcher(matcher)
         }
     }
 
@@ -188,18 +238,38 @@ class BaroFallViewModel(application: Application) : AndroidViewModel(application
         }
         replayJob = viewModelScope.launch {
             val sequence = patternLoader.loadPattern(fileName)
-            val baseP0 = sequence.basePressureHpa ?: _uiState.value.preferences.basePressureHpa
+            val baseP0 = sequence.basePressureHpa ?: _uiState.value.preferences.basePressureHpa ?: 1013.25f
+            val prefs = _uiState.value.preferences
+            val replayClassifier = PostureClassifier(
+                config = DetectorConfig(
+                    fallHeightDropThresholdM = prefs.fallHeightDropThresholdM,
+                    alertCountdownSeconds = prefs.alertCountdownSeconds
+                ),
+                patternMatcher = patternMatcher
+            )
             val source = CsvReplaySensorDataSource(sequence.records, _uiState.value.replaySpeed)
             var index = 0
             source.frames.collect { frame ->
-                val label = sequence.records.getOrNull(index)?.label ?: PostureState.UNKNOWN
+                val expectedLabel = sequence.records.getOrNull(index)?.label ?: PostureState.UNKNOWN
                 index++
-                _uiState.update {
-                    it.copy(
+                val classification = replayClassifier.processFrame(frame, baseP0)
+                _uiState.update { state ->
+                    val newPosture = classification?.posture ?: state.currentPosture
+                    val updatedHistory = if (classification != null &&
+                        classification.posture != state.recentPostures.firstOrNull()
+                    ) {
+                        (listOf(classification.posture) + state.recentPostures).take(5)
+                    } else {
+                        state.recentPostures
+                    }
+                    state.copy(
                         lastFrame = frame,
                         currentPressureHpa = frame.pressureHpa,
-                        currentDeltaHM = recalculateDeltaH(frame.pressureHpa, baseP0),
-                        currentPosture = label
+                        currentDeltaHM = classification?.smoothedDeltaHM ?: recalculateDeltaH(frame.pressureHpa, baseP0),
+                        currentPosture = newPosture,
+                        currentConfidence = classification?.confidence ?: state.currentConfidence,
+                        replayExpectedPosture = expectedLabel,
+                        recentPostures = updatedHistory
                     )
                 }
             }
@@ -241,15 +311,32 @@ class BaroFallViewModel(application: Application) : AndroidViewModel(application
         recordingJob?.cancel()
         recordingJob = null
         val label = _uiState.value.recordingLabel
+        val prefs = _uiState.value.preferences
         viewModelScope.launch {
-            val file = patternRecorder.exportToFile(label)
+            val result = patternRecorder.exportToFile(
+                label = label,
+                exportFolderUri = prefs.exportFolderUri,
+                exportFolderLabel = prefs.exportFolderLabel
+            )
+            val msg = if (result.usedFallback) {
+                "自訂資料夾權限不足，已改存至 App 預設目錄：${result.fileName}"
+            } else {
+                "已匯出 CSV：${result.fileName}"
+            }
             _uiState.update {
                 it.copy(
                     isRecording = false,
-                    lastExportedPath = file.absolutePath,
-                    statusMessage = "已匯出 CSV：${file.name}"
+                    lastExportedPath = result.displayPath,
+                    statusMessage = msg
                 )
             }
+        }
+    }
+
+    fun updateExportFolder(uri: String?, label: String) {
+        viewModelScope.launch {
+            prefsRepo.updateExportFolder(uri, label)
+            _uiState.update { it.copy(statusMessage = "已更新錄製儲存資料夾：$label") }
         }
     }
 

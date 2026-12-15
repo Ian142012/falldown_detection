@@ -119,10 +119,18 @@ fun MonitorScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
+                val confPct = (uiState.currentConfidence * 100).toInt()
                 Text(
-                    text = "代碼：${uiState.currentPosture.name}",
+                    text = "代碼：${uiState.currentPosture.name}  |  信心度：$confPct%",
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (uiState.recentPostures.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "最近紀錄：" + uiState.recentPostures.joinToString(" → ") { it.displayNameZh },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
 

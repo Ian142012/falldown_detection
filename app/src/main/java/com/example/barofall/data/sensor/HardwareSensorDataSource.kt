@@ -46,6 +46,7 @@ class HardwareSensorDataSource(
         var gy = 0f
         var gz = 0f
         var pressureHpa = 1013.25f
+        var hasPressureSample = pressureSensor == null
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
@@ -63,6 +64,7 @@ class HardwareSensorDataSource(
                         }
                         Sensor.TYPE_PRESSURE -> {
                             pressureHpa = event.values[0]
+                            hasPressureSample = true
                         }
                     }
                 }
@@ -83,9 +85,11 @@ class HardwareSensorDataSource(
 
         val startMs = System.currentTimeMillis()
         val tickerJob = launch {
+            var warmupTicks = 0
             while (isActive) {
-                val frame = synchronized(lock) {
-                    SensorFrame(
+                val (ready, frame) = synchronized(lock) {
+                    val isReady = hasPressureSample || warmupTicks >= 15
+                    isReady to SensorFrame(
                         timestampMs = System.currentTimeMillis() - startMs,
                         ax = ax,
                         ay = ay,
@@ -96,7 +100,11 @@ class HardwareSensorDataSource(
                         pressureHpa = pressureHpa
                     )
                 }
-                trySend(frame)
+                if (ready) {
+                    trySend(frame)
+                } else {
+                    warmupTicks++
+                }
                 delay(sampleIntervalMs)
             }
         }

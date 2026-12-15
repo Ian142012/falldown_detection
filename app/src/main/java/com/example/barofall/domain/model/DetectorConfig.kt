@@ -11,9 +11,9 @@ data class DetectorConfig(
     val pressureEmaAlpha: Float = 0.18f,
     val impactAccThresholdMs2: Float = 24.0f,
     val freeFallAccThresholdMs2: Float = 5.5f,
-    val gyroFlipThresholdRadS: Float = 3.5f,
-    val fallHeightDropThresholdM: Float = 0.45f,
-    val groundProximityMaxM: Float = 0.45f,
+    val gyroFlipThresholdRadS: Float = 5.0f,
+    val fallHeightDropThresholdM: Float = 0.65f,
+    val groundProximityMaxM: Float = 0.25f,
     val stairsSlopeThresholdMs: Float = 0.12f,
     val alertCountdownSeconds: Int = 10
 ) {

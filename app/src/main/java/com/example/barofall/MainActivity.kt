@@ -116,7 +116,8 @@ fun BaroFallApp(viewModel: BaroFallViewModel = viewModel()) {
                     onStopReplay = viewModel::stopReplay,
                     onSelectRecordingLabel = viewModel::setRecordingLabel,
                     onStartRecording = viewModel::startRecording,
-                    onStopAndExportRecording = viewModel::stopAndExportRecording
+                    onStopAndExportRecording = viewModel::stopAndExportRecording,
+                    onSelectExportFolder = viewModel::updateExportFolder
                 )
             }
             composable(AppTab.SETTINGS.route) {

@@ -69,7 +69,11 @@ data class SensorFrame(
 
 ## 階段式實作計畫 (Phased Implementation Plan)
 
-### Phase 0：專案骨架、權限管理與基礎 UI 導覽
+> **目前進度快照（2026-12-15）**：**Phase 0、Phase 1、Phase 2 已完成並通過 JVM 單元測試（14/14）與 `assembleDebug`**；下一步請從 **Phase 3（跌倒警示狀態機、聯絡人撥號與子網 TCP 通訊）** 接續實作。
+> - `DetectorConfig` 目前預設：`gyroFlipThresholdRadS = 5.0f`、`fallHeightDropThresholdM = 0.65f`、`groundProximityMaxM = 0.25f`。
+> - `app/src/main/assets/patterns/` 已透過 `scripts/clean_patterns.py` 清洗匯入 26 筆實機序列（含 `FALL_DETECTED`、`LIE_TRANSITION`、`SIT_TRANSITION`、`WALKING`、`RUNNING`、`STANDING`），並修正 `HardwareSensorDataSource` 首筆氣壓暖機等待。
+
+### Phase 0：專案骨架、權限管理與基礎 UI 導覽（✅ 已完成）
 
 **目標**：建立可編譯執行的 Android 專案基礎架構、導覽介面與完整權限／硬體檢查流程。
 
@@ -87,7 +91,7 @@ data class SensorFrame(
 - `./gradlew assembleDebug` 編譯成功無錯誤。
 - 四個分頁可正常切換，權限請求與拒絕後的引導文案皆正確運作。
 
-### Phase 1：感測器擷取管線、地面氣壓校準與離線重播引擎
+### Phase 1：感測器擷取管線、地面氣壓校準與離線重播引擎（✅ 已完成）
 
 **目標**：完成穩定的多感測器同步擷取、精準的地面氣壓參照校準，以及可餵入預存 Pattern 的重播模擬器。
 
@@ -107,7 +111,7 @@ data class SensorFrame(
 - 可成功載入範例 CSV 並於 Monitor 畫面即時觀察到重播的數值變化。
 - 撰寫 JVM 單元測試驗證氣壓轉高度公式與 CSV 解析器。
 
-### Phase 2：數值化訊號前處理與 Pattern 姿態／跌倒辨識引擎
+### Phase 2：數值化訊號前處理與 Pattern 姿態／跌倒辨識引擎（✅ 已完成）
 
 **目標**：在純 Kotlin Domain 層實作可測試、可調參的訊號分析與多姿態分類引擎，準確輸出所有指定姿態與跌倒狀態。
 

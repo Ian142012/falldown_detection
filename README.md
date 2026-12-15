@@ -147,3 +147,13 @@ app/src/main/
 ## 團隊交接與實作指引
 
 本專案的詳細階段式實作規劃、模組介面契約、演算法實作建議與各階段驗收標準，請參閱同目錄下的 `AGENTS.md`。
+
+## 目前專案實作進度 (Implementation Status)
+
+| 階段 | 內容摘要 | 狀態 |
+| :--- | :--- | :--- |
+| **Phase 0** | Gradle/Compose 骨架、權限宣告、4 分頁導覽、硬體感測器偵測與無氣壓計引導 | ✅ 已完成 |
+| **Phase 1** | 多感測器時間對齊 (`HardwareSensorDataSource`)、地面氣壓校準 (`BarometerMath`)、離線重播 (`CsvReplaySensorDataSource`)、分層動作選擇器、SAF 自訂匯出資料夾 (`/storage/emulated/0/patterns`) 與資料清洗腳本 (`scripts/clean_patterns.py`，26 筆實機 Pattern 匯入 `assets/patterns/`) | ✅ 已完成 |
+| **Phase 2** | 純 Kotlin 訊號前處理 (`SignalPreprocessor`)、滑動視窗 (`SlidingWindowBuffer`)、特徵萃取 (`FeatureExtractor`)、模板比對 (`PatternMatcher`)、混合式姿態/跌倒分類器 (`PostureClassifier`，含跌倒狀態維持鎖定) 與 14 項 JVM 單元測試 | ✅ 已完成 |
+| **Phase 3** | 跌倒 10 秒倒數警示 (`AlertStateMachine`)、照顧者撥號、區域網路子網 TCP 通訊 (`LanAlertSender` / `LanAlertReceiver`) | ⏳ 待實作 |
+| **Phase 4** | 背景前景服務 (`FallMonitorService`)、鎖屏監測與端對端實機回歸測試 | ⏳ 待實作 |

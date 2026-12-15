@@ -33,8 +33,14 @@ data class AppPreferences(
     val targetPort: Int = LanMessage.DEFAULT_PORT,
     val autoCallEnabled: Boolean = false,
     val fallHeightDropThresholdM: Float = DetectorConfig().fallHeightDropThresholdM,
-    val alertCountdownSeconds: Int = DetectorConfig().alertCountdownSeconds
-)
+    val alertCountdownSeconds: Int = DetectorConfig().alertCountdownSeconds,
+    val exportFolderUri: String? = null,
+    val exportFolderLabel: String = DEFAULT_EXPORT_FOLDER_LABEL
+) {
+    companion object {
+        const val DEFAULT_EXPORT_FOLDER_LABEL = "App 專屬目錄 (Android/data/.../files/patterns)"
+    }
+}
 
 class AppPreferencesRepository(private val context: Context) {
 
@@ -50,6 +56,8 @@ class AppPreferencesRepository(private val context: Context) {
         val AUTO_CALL_ENABLED = booleanPreferencesKey("auto_call_enabled")
         val FALL_HEIGHT_DROP_THRESHOLD_M = floatPreferencesKey("fall_height_drop_threshold_m")
         val ALERT_COUNTDOWN_SECONDS = intPreferencesKey("alert_countdown_seconds")
+        val EXPORT_FOLDER_URI = stringPreferencesKey("export_folder_uri")
+        val EXPORT_FOLDER_LABEL = stringPreferencesKey("export_folder_label")
     }
 
     val preferences: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -69,7 +77,10 @@ class AppPreferencesRepository(private val context: Context) {
             fallHeightDropThresholdM = prefs[Keys.FALL_HEIGHT_DROP_THRESHOLD_M]
                 ?: DetectorConfig().fallHeightDropThresholdM,
             alertCountdownSeconds = prefs[Keys.ALERT_COUNTDOWN_SECONDS]
-                ?: DetectorConfig().alertCountdownSeconds
+                ?: DetectorConfig().alertCountdownSeconds,
+            exportFolderUri = prefs[Keys.EXPORT_FOLDER_URI],
+            exportFolderLabel = prefs[Keys.EXPORT_FOLDER_LABEL]
+                ?: AppPreferences.DEFAULT_EXPORT_FOLDER_LABEL
         )
     }
 
@@ -108,6 +119,17 @@ class AppPreferencesRepository(private val context: Context) {
             prefs[Keys.AUTO_CALL_ENABLED] = autoCallEnabled
             prefs[Keys.FALL_HEIGHT_DROP_THRESHOLD_M] = fallHeightDropThresholdM
             prefs[Keys.ALERT_COUNTDOWN_SECONDS] = alertCountdownSeconds
+        }
+    }
+
+    suspend fun updateExportFolder(uri: String?, label: String) {
+        context.dataStore.edit { prefs ->
+            if (uri == null) {
+                prefs.remove(Keys.EXPORT_FOLDER_URI)
+            } else {
+                prefs[Keys.EXPORT_FOLDER_URI] = uri
+            }
+            prefs[Keys.EXPORT_FOLDER_LABEL] = label
         }
     }
 }
