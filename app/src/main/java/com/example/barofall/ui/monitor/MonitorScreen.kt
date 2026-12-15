@@ -2,8 +2,10 @@ package com.example.barofall.ui.monitor
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ fun MonitorScreen(
     uiState: BaroFallUiState,
     onStartMonitoring: () -> Unit,
     onStopMonitoring: () -> Unit,
+    onSimulateFallAlert: () -> Unit,
     onGoToReplay: () -> Unit,
     onGoToCalibration: () -> Unit,
     modifier: Modifier = Modifier
@@ -193,15 +196,19 @@ fun MonitorScreen(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!uiState.isMonitoring) {
                 Button(
                     onClick = onStartMonitoring,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
-                    Text("開始即時監測")
+                    Text("開始即時監測", maxLines = 1)
                 }
             } else {
                 Button(
@@ -209,10 +216,20 @@ fun MonitorScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
-                    Text("停止監測")
+                    Text("停止監測", maxLines = 1)
                 }
+            }
+            OutlinedButton(
+                onClick = onSimulateFallAlert,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                Text("模擬跌倒警示", maxLines = 1)
             }
         }
 

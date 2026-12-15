@@ -45,6 +45,25 @@ class PostureClassifier(
     }
 
     /**
+     * Unlatches [PostureState.FALL_DETECTED] after post-cancel double-confirmation
+     * (e.g., user confirmed "I'm fine" and stayed stationary on the ground/seat for 3s),
+     * transitioning to [PostureState.LIE_TRANSITION] or [PostureState.SIT_TRANSITION].
+     */
+    fun resolveFallToRestPosture(deltaHM: Float? = null): PostureState {
+        if (stablePosture != PostureState.FALL_DETECTED) return stablePosture
+        val target = if (deltaHM != null && deltaHM > config.groundProximityMaxM) {
+            PostureState.SIT_TRANSITION
+        } else {
+            PostureState.LIE_TRANSITION
+        }
+        stablePosture = target
+        pendingPosture = null
+        pendingCount = 0
+        fallRecoveryCount = 0
+        return target
+    }
+
+    /**
      * Feeds a single [SensorFrame] and returns a [ClassificationResult] whenever
      * a sliding window completes, or `null` while waiting for the next step.
      */

@@ -8,14 +8,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -24,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.barofall.data.preferences.DeviceRole
+import com.example.barofall.domain.alert.LanProtocol
 import com.example.barofall.domain.model.LanMessage
 import com.example.barofall.ui.BaroFallUiState
 
@@ -45,6 +50,9 @@ fun SettingsScreen(
     onRoleChange: (DeviceRole) -> Unit,
     onCaregiverSelected: (name: String, phone: String) -> Unit,
     onSaveLanBinding: (deviceName: String, targetIp: String, targetPort: Int) -> Unit,
+    onPingCaregiver: (targetIp: String, targetPort: Int, deviceName: String) -> Unit,
+    onRefreshLocalIp: () -> Unit,
+    onToggleReceiver: (Boolean) -> Unit,
     onSaveDetectorSettings: (autoCall: Boolean, dropThresholdM: Float, countdownSec: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -61,6 +69,11 @@ fun SettingsScreen(
     var countdownText by remember(prefs.alertCountdownSeconds) {
         mutableStateOf(prefs.alertCountdownSeconds.toString())
     }
+    var lanValidationError by remember { mutableStateOf<String?>(null) }
+    var showManualPhoneDialog by remember { mutableStateOf(false) }
+    var manualName by remember(prefs.caregiverName) { mutableStateOf(prefs.caregiverName) }
+    var manualPhone by remember(prefs.caregiverPhone) { mutableStateOf(prefs.caregiverPhone) }
+    var manualPhoneError by remember { mutableStateOf<String?>(null) }
     var permissionNote by remember { mutableStateOf<String?>(null) }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
@@ -167,27 +180,138 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        val hasPerm = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.READ_CONTACTS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (hasPerm) {
-                            contactPickerLauncher.launch(null)
-                        } else {
-                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        }
-                    }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("從聯絡人挑選照顧者")
+                    OutlinedButton(
+                        onClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.READ_CONTACTS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                contactPickerLauncher.launch(null)
+                            } else {
+                                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Text("從聯絡人挑選", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            manualPhoneError = null
+                            showManualPhoneDialog = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Text("手動輸入", maxLines = 1)
+                    }
                 }
             }
+        }
+
+        if (showManualPhoneDialog) {
+            AlertDialog(
+                onDismissRequest = { showManualPhoneDialog = false },
+                title = { Text("設定指定照顧者電話") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = manualName,
+                            onValueChange = { manualName = it },
+                            label = { Text("照顧者稱呼") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = manualPhone,
+                            onValueChange = {
+                                manualPhone = it
+                                manualPhoneError = null
+                            },
+                            label = { Text("聯絡電話") },
+                            singleLine = true,
+                            isError = manualPhoneError != null,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        manualPhoneError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val trimmedPhone = manualPhone.trim()
+                        if (trimmedPhone.isEmpty()) {
+                            manualPhoneError = "請輸入電話號碼"
+                        } else if (LanProtocol.isBlockedEmergencyNumber(trimmedPhone)) {
+                            manualPhoneError = "禁止設定 119 / 112 等公共醫療急救號碼"
+                        } else {
+                            onCaregiverSelected(
+                                manualName.trim().ifBlank { "指定照顧者" },
+                                trimmedPhone
+                            )
+                            showManualPhoneDialog = false
+                        }
+                    }) {
+                        Text("儲存")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showManualPhoneDialog = false }) {
+                        Text("取消")
+                    }
+                }
+            )
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("區域網路子網 IP 綁定", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "本機子網 IP：${uiState.localIpAddress ?: "未偵測到區域網路"}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    TextButton(onClick = onRefreshLocalIp) {
+                        Text("重新整理")
+                    }
+                }
+                if (prefs.deviceRole == DeviceRole.CAREGIVER) {
+                    val rec = uiState.receiverStatus
+                    Text(
+                        text = if (rec.isListening) {
+                            "照顧者接收端：監聽中 (Port ${rec.port})"
+                        } else {
+                            "照顧者接收端：未監聽${rec.error?.let { "（$it）" } ?: ""}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rec.isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                    OutlinedButton(
+                        onClick = { onToggleReceiver(!rec.isListening) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (rec.isListening) "停止接收監聽" else "啟動接收監聽")
+                    }
+                }
                 OutlinedTextField(
                     value = deviceName,
                     onValueChange = { deviceName = it },
@@ -197,27 +321,82 @@ fun SettingsScreen(
                 )
                 OutlinedTextField(
                     value = targetIp,
-                    onValueChange = { targetIp = it },
+                    onValueChange = {
+                        targetIp = it
+                        lanValidationError = null
+                    },
                     label = { Text("目標照顧者端 IPv4（例如 192.168.1.105）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = targetPortText,
-                    onValueChange = { targetPortText = it },
-                    label = { Text("通訊埠 Port（預設 ${LanMessage.DEFAULT_PORT}）") },
+                    onValueChange = {
+                        targetPortText = it
+                        lanValidationError = null
+                    },
+                    label = { Text("通訊埠 Port（1024–65535，預設 ${LanMessage.DEFAULT_PORT}）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Button(
-                    onClick = {
-                        val port = targetPortText.toIntOrNull()?.coerceIn(1024, 65535)
-                            ?: LanMessage.DEFAULT_PORT
-                        onSaveLanBinding(deviceName.trim(), targetIp.trim(), port)
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                lanValidationError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("儲存子網綁定設定")
+                    Button(
+                        onClick = {
+                            val cleanIp = targetIp.trim()
+                            val port = targetPortText.toIntOrNull()
+                            if (cleanIp.isNotEmpty() && !LanProtocol.isValidIpv4(cleanIp)) {
+                                lanValidationError = "IPv4 格式無效（範例：192.168.1.105）"
+                            } else if (port == null || !LanProtocol.isValidPort(port)) {
+                                lanValidationError = "Port 必須為 1024–65535 的整數"
+                            } else {
+                                onSaveLanBinding(deviceName.trim().ifBlank { "UserPhone" }, cleanIp, port)
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Text("儲存設定", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val cleanIp = targetIp.trim()
+                            val port = targetPortText.toIntOrNull()
+                            if (!LanProtocol.isValidIpv4(cleanIp)) {
+                                lanValidationError = "請輸入有效的目標 IPv4 位址"
+                            } else if (port == null || !LanProtocol.isValidPort(port)) {
+                                lanValidationError = "Port 必須為 1024–65535 的整數"
+                            } else {
+                                onSaveLanBinding(deviceName.trim().ifBlank { "UserPhone" }, cleanIp, port)
+                                onPingCaregiver(cleanIp, port, deviceName.trim().ifBlank { "UserPhone" })
+                            }
+                        },
+                        enabled = !uiState.isPinging,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Text(if (uiState.isPinging) "測試中..." else "測試 Ping", maxLines = 1)
+                    }
+                }
+                uiState.pingStatus?.let { status ->
+                    Text(
+                        text = "連線測試：$status",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -233,6 +412,19 @@ fun SettingsScreen(
                     Text("倒數結束後自動撥號給照顧者")
                     Switch(checked = autoCall, onCheckedChange = { autoCall = it })
                 }
+                val hasCallPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CALL_PHONE
+                ) == PackageManager.PERMISSION_GRANTED
+                Text(
+                    text = if (hasCallPerm) {
+                        "撥號權限：已授權 CALL_PHONE（開啟開關後將直接撥出）"
+                    } else {
+                        "撥號權限：未授權 CALL_PHONE（將降級開啟系統撥號畫面，請點擊下方請求權限）"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasCallPerm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
                 OutlinedTextField(
                     value = dropThresholdText,
                     onValueChange = { dropThresholdText = it },

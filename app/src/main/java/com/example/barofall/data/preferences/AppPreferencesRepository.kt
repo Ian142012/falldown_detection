@@ -31,7 +31,7 @@ data class AppPreferences(
     val caregiverPhone: String = "",
     val targetIp: String = "",
     val targetPort: Int = LanMessage.DEFAULT_PORT,
-    val autoCallEnabled: Boolean = false,
+    val autoCallEnabled: Boolean = true,
     val fallHeightDropThresholdM: Float = DetectorConfig().fallHeightDropThresholdM,
     val alertCountdownSeconds: Int = DetectorConfig().alertCountdownSeconds,
     val exportFolderUri: String? = null,
@@ -73,7 +73,7 @@ class AppPreferencesRepository(private val context: Context) {
             caregiverPhone = prefs[Keys.CAREGIVER_PHONE] ?: "",
             targetIp = prefs[Keys.TARGET_IP] ?: "",
             targetPort = prefs[Keys.TARGET_PORT] ?: LanMessage.DEFAULT_PORT,
-            autoCallEnabled = prefs[Keys.AUTO_CALL_ENABLED] ?: false,
+            autoCallEnabled = prefs[Keys.AUTO_CALL_ENABLED] ?: true,
             fallHeightDropThresholdM = prefs[Keys.FALL_HEIGHT_DROP_THRESHOLD_M]
                 ?: DetectorConfig().fallHeightDropThresholdM,
             alertCountdownSeconds = prefs[Keys.ALERT_COUNTDOWN_SECONDS]

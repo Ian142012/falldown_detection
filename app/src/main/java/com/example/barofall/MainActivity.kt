@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
@@ -27,6 +29,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.barofall.ui.BaroFallViewModel
+import com.example.barofall.ui.alert.CaregiverIncomingAlertDialog
+import com.example.barofall.ui.alert.FallAlertOverlay
 import com.example.barofall.ui.calibration.CalibrationScreen
 import com.example.barofall.ui.monitor.MonitorScreen
 import com.example.barofall.ui.replay.ReplayScreen
@@ -73,62 +77,83 @@ fun BaroFallApp(viewModel: BaroFallViewModel = viewModel()) {
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                AppTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = { navigateToTab(tab) },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    AppTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = currentRoute == tab.route,
+                            onClick = { navigateToTab(tab) },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) }
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = AppTab.MONITOR.route,
+                modifier = Modifier.padding(innerPadding)
+            ) {
+                composable(AppTab.MONITOR.route) {
+                    MonitorScreen(
+                        uiState = uiState,
+                        onStartMonitoring = viewModel::startMonitoring,
+                        onStopMonitoring = viewModel::stopMonitoring,
+                        onSimulateFallAlert = viewModel::simulateFallAlert,
+                        onGoToReplay = { navigateToTab(AppTab.REPLAY) },
+                        onGoToCalibration = { navigateToTab(AppTab.CALIBRATION) }
+                    )
+                }
+                composable(AppTab.CALIBRATION.route) {
+                    CalibrationScreen(
+                        uiState = uiState,
+                        onStartCalibration = viewModel::startGroundCalibration
+                    )
+                }
+                composable(AppTab.REPLAY.route) {
+                    ReplayScreen(
+                        uiState = uiState,
+                        onSelectPattern = viewModel::selectPattern,
+                        onSetSpeed = viewModel::setReplaySpeed,
+                        onStartReplay = viewModel::startReplay,
+                        onStopReplay = viewModel::stopReplay,
+                        onSelectRecordingLabel = viewModel::setRecordingLabel,
+                        onStartRecording = viewModel::startRecording,
+                        onStopAndExportRecording = viewModel::stopAndExportRecording,
+                        onSelectExportFolder = viewModel::updateExportFolder
+                    )
+                }
+                composable(AppTab.SETTINGS.route) {
+                    SettingsScreen(
+                        uiState = uiState,
+                        onRoleChange = viewModel::updateRole,
+                        onCaregiverSelected = viewModel::updateCaregiver,
+                        onSaveLanBinding = viewModel::updateLanBinding,
+                        onPingCaregiver = viewModel::pingCaregiver,
+                        onRefreshLocalIp = viewModel::refreshLocalIp,
+                        onToggleReceiver = viewModel::toggleCaregiverReceiver,
+                        onSaveDetectorSettings = viewModel::updateDetectorSettings
                     )
                 }
             }
         }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = AppTab.MONITOR.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(AppTab.MONITOR.route) {
-                MonitorScreen(
-                    uiState = uiState,
-                    onStartMonitoring = viewModel::startMonitoring,
-                    onStopMonitoring = viewModel::stopMonitoring,
-                    onGoToReplay = { navigateToTab(AppTab.REPLAY) },
-                    onGoToCalibration = { navigateToTab(AppTab.CALIBRATION) }
-                )
-            }
-            composable(AppTab.CALIBRATION.route) {
-                CalibrationScreen(
-                    uiState = uiState,
-                    onStartCalibration = viewModel::startGroundCalibration
-                )
-            }
-            composable(AppTab.REPLAY.route) {
-                ReplayScreen(
-                    uiState = uiState,
-                    onSelectPattern = viewModel::selectPattern,
-                    onSetSpeed = viewModel::setReplaySpeed,
-                    onStartReplay = viewModel::startReplay,
-                    onStopReplay = viewModel::stopReplay,
-                    onSelectRecordingLabel = viewModel::setRecordingLabel,
-                    onStartRecording = viewModel::startRecording,
-                    onStopAndExportRecording = viewModel::stopAndExportRecording,
-                    onSelectExportFolder = viewModel::updateExportFolder
-                )
-            }
-            composable(AppTab.SETTINGS.route) {
-                SettingsScreen(
-                    uiState = uiState,
-                    onRoleChange = viewModel::updateRole,
-                    onCaregiverSelected = viewModel::updateCaregiver,
-                    onSaveLanBinding = viewModel::updateLanBinding,
-                    onSaveDetectorSettings = viewModel::updateDetectorSettings
-                )
-            }
+
+        FallAlertOverlay(
+            uiState = uiState,
+            onCancelAlert = viewModel::cancelFallAlert,
+            onTriggerImmediate = viewModel::triggerImmediateAlert,
+            onManualDialCaregiver = viewModel::manualDialCaregiver,
+            onAcknowledgeDispatched = viewModel::acknowledgeDispatchedAlert
+        )
+
+        uiState.incomingCaregiverAlert?.let { incoming ->
+            CaregiverIncomingAlertDialog(
+                incoming = incoming,
+                onDismiss = viewModel::dismissIncomingCaregiverAlert
+            )
         }
     }
 }

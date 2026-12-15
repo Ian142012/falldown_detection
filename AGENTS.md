@@ -69,9 +69,10 @@ data class SensorFrame(
 
 ## 階段式實作計畫 (Phased Implementation Plan)
 
-> **目前進度快照（2026-12-15）**：**Phase 0、Phase 1、Phase 2 已完成並通過 JVM 單元測試（14/14）與 `assembleDebug`**；下一步請從 **Phase 3（跌倒警示狀態機、聯絡人撥號與子網 TCP 通訊）** 接續實作。
+> **目前進度快照（2026-12-15）**：**Phase 0、Phase 1、Phase 2、Phase 3 已完成並通過 JVM 單元測試（23/23）與 `assembleDebug`**；下一步請從 **Phase 4（背景前景服務、大氣壓漂移補償、門檻微調與端對端實機回歸測試）** 接續實作。
 > - `DetectorConfig` 目前預設：`gyroFlipThresholdRadS = 5.0f`、`fallHeightDropThresholdM = 0.65f`、`groundProximityMaxM = 0.25f`。
 > - `app/src/main/assets/patterns/` 已透過 `scripts/clean_patterns.py` 清洗匯入 26 筆實機序列（含 `FALL_DETECTED`、`LIE_TRANSITION`、`SIT_TRANSITION`、`WALKING`、`RUNNING`、`STANDING`），並修正 `HardwareSensorDataSource` 首筆氣壓暖機等待。
+> - Phase 3 已補齊：跌倒取消（「我沒事」）後 3 秒無高度變化雙重確認解除 `FALL_DETECTED` 鎖定並轉為 `LIE_TRANSITION`/`SIT_TRANSITION`、`autoCallEnabled` 預設開啟並顯示 `CALL_PHONE` 授權狀態、以及子網通訊按鈕等高排版修正。
 
 ### Phase 0：專案骨架、權限管理與基礎 UI 導覽（✅ 已完成）
 
@@ -140,7 +141,7 @@ data class SensorFrame(
 - 確認「快速坐下」與「下樓梯」不會誤觸 `FALL_DETECTED`。
 - 所有演算法門檻參數皆集中於 `DetectorConfig`，無散落於程式碼中的 Magic Numbers。
 
-### Phase 3：跌倒警示流程、聯絡人通話與子網 IP 綁定訊息系統
+### Phase 3：跌倒警示流程、聯絡人通話與子網 IP 綁定訊息系統（✅ 已完成）
 
 **目標**：完成完整的跌倒應變閉環（警示倒數 -> 誤報取消 -> 撥打指定照顧者電話 + 區域網路訊息推播）。
 
@@ -173,7 +174,14 @@ data class SensorFrame(
 1. 實作 `FallMonitorService` (`ForegroundService`)：
    - 受照顧者端開啟監測時啟動前景服務，持有 `PARTIAL_WAKE_LOCK`（僅於監測開啟時），避免螢幕休眠後感測器停止回報。
    - 照顧者端開啟接收待命時，亦以前景服務維持 `LanAlertReceiver` 監聽，避免系統回收 Socket。
-2. **實機門檻微調**：使用團隊預先收集的完整 Pattern 集與實機測試，微調 `DetectorConfig` 中的高度驟降門檻、撞擊門檻與靜止時間，並記錄最終建議值於程式註解與 `README.md`。
+2. **實機門檻微調與已知實測問題解法**：
+   - **大氣壓時間漂移補償（1m 放置一段時間漂移成 4m）**：
+     - **成因**：室內空調開關、天氣變化或氣壓計溫漂會造成 $P$ 緩慢偏移（僅 $0.36\text{ hPa}$ 即可造成約 $3\text{ m}$ 的高度估算誤差）。
+     - **可行解法**：(a) 在 `PostureClassifier` 確認連續處於平穩 `STANDING`（低加速度變異、低角速度、$\min/\max$ 高度差極小）超過 30–60 秒時，以極低權重 EMA（如 $\alpha = 0.005$）或視窗中位數緩慢追蹤更新動態基準氣壓 $P_{\text{baseline}}$，或將「地面參照」換算為相對當前站立高度的偏移；(b) 將跌倒判別的「落點接近地面」改為結合**短視窗淨下降量 $\Delta h_{\text{window}}$** 與**近期穩態基準**，降低長時大氣壓漂移對 `isNearGround` 門檻的影響；(c) 同時保留 UI 提醒長時間未校準時建議重新校準 $P_0$。
+   - **自動撥號 10 秒無人接聽自動掛斷（平台限制與可行解法）**：
+     - **平台限制**：Android 10+（API 29+）對非系統預設撥號 App 限制嚴格；`TelecomManager.endCall()` 需 `ANSWER_PHONE_CALLS` 權限且在部分 OEM 機型對去電無效；此外，標準 `TelephonyManager` 對去電響鈴與對方已接聽皆回報 `CALL_STATE_OFFHOOK`，無法僅靠公開狀態分辨「無人接聽」與「已通話中」，若盲目在 10 秒後掛斷恐誤掛正在通話的求救電話。
+     - **可行解法**：若要實作此功能，須 (a) 申請 `ANSWER_PHONE_CALLS` + `READ_PHONE_STATE` 並實作實驗性可選開關（僅在支援 `TelecomManager.endCall()` 且未進入通話時嘗試掛斷），或 (b) 透過 `RoleManager.ROLE_DIALER` / `InCallService` 取得精確去電狀態（`Call.STATE_DIALING` / `STATE_ACTIVE`）後再安全執行 10 秒逾時掛斷；一般模式下建議維持以子網 TCP `FALL_ALERT` + `ACK` 作為主要可程式化送達確認機制。
+   - 使用團隊預先收集的完整 Pattern 集與實機測試，微調 `DetectorConfig` 中的高度驟降門檻、撞擊門檻與靜止時間，並記錄最終建議值於程式註解與 `README.md`。
 3. **端對端回歸測試清單**：
    - [ ] 無氣壓計模擬測試：顯示提示且離線重播可用。
    - [ ] 地面氣壓校準後重新啟動 App：基準值 $P_0$ 正確保留。

@@ -53,8 +53,19 @@
 
 1. **感測器擷取層 (`SensorRepository`)**：同時註冊 `TYPE_ACCELEROMETER`、`TYPE_GYROSCOPE` 與 `TYPE_PRESSURE`，統一對齊至單調遞增時間戳 (`elapsedRealtimeNanos`)。
 2. **前處理與氣壓降噪 (`SignalPreprocessor`)**：計算加速度合成量 $a_{\text{mag}} = \sqrt{a_x^2 + a_y^2 + a_z^2}$、角速度合成量 $\omega_{\text{mag}} = \sqrt{g_x^2 + g_y^2 + g_z^2}$，並對氣壓讀數套用移動平均／指數平滑濾波，消除高頻抖動後換算 $\Delta h$ 與 $d(\Delta h)/dt$。
-3. **滑動視窗與 Pattern 比對 (`PostureAnalyzer`)**：將連續資料切片為固定長度的滑動視窗（例如 2.5 秒視窗、0.5 秒步長），萃取時域統計特徵與波形序列，與 `assets/patterns/` 中預存的標準 Pattern 進行數值相似度比對（如 DTW / 特徵向量距離），再結合氣壓高度變化規則進行決策與防抖平滑。
-4. **警示與通報層 (`AlertCoordinator`)**：管理警示狀態機、音效震動、撥號 Intent 與區域網路子網訊息收發。
+3. **滑動視窗與數值分類器 (`PostureClassifier` + `PatternMatcher`)**：
+   本專案採用**物理規則保護 + 預存 Pattern 數值相似度比對**的混合式分類法（實作於 [PostureClassifier.kt](file:///c:/school/Grade3/Semester1/Multimedia/FinalProject/falldown_detection/app/src/main/java/com/example/barofall/domain/processor/PostureClassifier.kt)）：
+   - **前處理與滑動視窗**：`SignalPreprocessor` 計算加速度合成量 $a_{\text{mag}}$、角速度合成量 $\omega_{\text{mag}}$，對氣壓高度 $\Delta h$ 套用 EMA 平滑濾波與垂直速率 $v_z$ 估計；`SlidingWindowBuffer` 以 `2.5s` 視窗長度（50 Hz 下 125 幀）、`0.5s` 步長（25 幀）切分序列，`FeatureExtractor` 萃取出加速度均值/標準差/峰值/SMA/過零率、角速度峰值與積分角位移、視窗終點高度 $\Delta h_{\text{end}}$、高度變化量 $\Delta h_{\text{window}}$ 與最大下降斜率 $\min(v_z)$。
+   - **分層混合決策順序 (`evaluateHybridDecision`)**：
+     1. **跌倒偵測 (`FALL_DETECTED`)**：必須同時滿足運動學衝擊/翻轉（$a_{\max} \ge 24.5\text{ m/s}^2$ 或 $a_{\max} \ge 21.0\text{ m/s}^2$ 且 $\omega_{\max} \ge 5.0\text{ rad/s}$）、氣壓高度驟降（$\Delta h_{\text{window}} \le -0.65\text{ m}$ 且 $\min(v_z) \le -0.15\text{ m/s}$）、落點接近地面（$\Delta h_{\text{end}} \le 0.25\text{ m}$）及非持續跑步（`postPeakAccStd < 8.5`），再結合 `PatternMatcher` 跌倒模板分數計算信心度。
+     2. **站立 (`STANDING`)**：低加速度變異（`accStd < 0.42`）、低角速度（`gyroMax < 1.1`）、低 SMA（`< 0.35`）且高度平穩（$|\Delta h_{\text{window}}| < 0.20\text{ m}$）。
+     3. **跑步 (`RUNNING`)**：高振幅高步頻（`accStd >= 5.5`、`accMax >= 30.0`、`accZeroCrossingRate >= 3.0`）。
+     4. **上下樓梯 (`STAIRS_UP` / `STAIRS_DOWN`)**：中等步態節律（`accStd` 0.8–6.5、`accZeroCrossingRate >= 1.5`）搭配持續正/負高度斜率（且下樓梯需排除跌倒衝擊條件）。
+     5. **走動 (`WALKING`)**：規律步態（`accStd` 0.65–5.5、`accZeroCrossingRate >= 2.2`）且 $|\Delta h_{\text{window}}| < 0.22\text{ m}$。
+     6. **Pattern 模板比對消歧 (`SIT_TRANSITION` / `LIE_TRANSITION` / `WALKING`)**：未觸發跌倒規則時，排除 `FALL_DETECTED` 與 `STANDING` 模板，取 `PatternMatcher` 最高相似度類別（門檻 $\ge 0.22$），避免快速坐下誤報跌倒。
+     7. **純規則保底**：無模板可用時依 `accStd`、`accZeroCrossingRate` 與 `gyroMax` 進行保底分類。
+   - **時序平滑與跌倒後解除**：一般姿態切換需連續 2 個視窗一致（或信心度 $\ge 0.85$）；`FALL_DETECTED` 採高優先級即時觸發並鎖定，直到使用者起身恢復（連續 3 視窗高度上升與活動），或於警示倒數中點擊「我沒事（取消警示）」且 3 秒雙重確認無高度變化後，由 `resolveFallToRestPosture` 解除鎖定並轉為 `LIE_TRANSITION` / `SIT_TRANSITION`。
+4. **警示與通報層 (`AlertStateMachine` / `LanAlertSender` / `LanAlertReceiver` / `CaregiverDialer`)**：管理 10 秒倒數警示與 3 秒取消後雙重確認、本地鬧鐘音效與震動、指定照顧者撥號與區域網路子網 TCP JSON-line 訊息收發。
 
 ### 建議專案目錄結構
 
@@ -155,5 +166,5 @@ app/src/main/
 | **Phase 0** | Gradle/Compose 骨架、權限宣告、4 分頁導覽、硬體感測器偵測與無氣壓計引導 | ✅ 已完成 |
 | **Phase 1** | 多感測器時間對齊 (`HardwareSensorDataSource`)、地面氣壓校準 (`BarometerMath`)、離線重播 (`CsvReplaySensorDataSource`)、分層動作選擇器、SAF 自訂匯出資料夾 (`/storage/emulated/0/patterns`) 與資料清洗腳本 (`scripts/clean_patterns.py`，26 筆實機 Pattern 匯入 `assets/patterns/`) | ✅ 已完成 |
 | **Phase 2** | 純 Kotlin 訊號前處理 (`SignalPreprocessor`)、滑動視窗 (`SlidingWindowBuffer`)、特徵萃取 (`FeatureExtractor`)、模板比對 (`PatternMatcher`)、混合式姿態/跌倒分類器 (`PostureClassifier`，含跌倒狀態維持鎖定) 與 14 項 JVM 單元測試 | ✅ 已完成 |
-| **Phase 3** | 跌倒 10 秒倒數警示 (`AlertStateMachine`)、照顧者撥號、區域網路子網 TCP 通訊 (`LanAlertSender` / `LanAlertReceiver`) | ⏳ 待實作 |
+| **Phase 3** | 跌倒 10 秒倒數警示 (`AlertStateMachine`、含取消後 3 秒雙重確認安全機制)、指定照顧者撥號 (`CaregiverDialer`)、區域網路子網 TCP 通訊 (`LanAlertSender` / `LanAlertReceiver` / `LocalIpProvider`) 與 23 項 JVM 單元測試 | ✅ 已完成 |
 | **Phase 4** | 背景前景服務 (`FallMonitorService`)、鎖屏監測與端對端實機回歸測試 | ⏳ 待實作 |
