@@ -57,6 +57,14 @@ fun CalibrationScreen(
                 Text("當前氣壓 P：$pText", style = MaterialTheme.typography.bodyMedium)
                 Text("估算相對高度 Δh：$deltaText", style = MaterialTheme.typography.bodyMedium)
                 Text("上次校準時間：$timeText", style = MaterialTheme.typography.bodySmall)
+                if (uiState.isCalibrationStale) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "提醒：上次校準已超過 4 小時，建議重新校準以消除天氣／空調大氣壓漂移。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 

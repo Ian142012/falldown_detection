@@ -99,6 +99,30 @@ fun MonitorScreen(
                     }
                 }
             }
+        } else if (uiState.isCalibrationStale) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "建議重新校準地面氣壓 (P₀)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "上次地面校準已超過 4 小時，環境大氣壓可能已發生漂移，建議重新校準以維持最佳準確度。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onGoToCalibration) {
+                        Text("前往重新校準")
+                    }
+                }
+            }
         }
 
         Card(
@@ -157,6 +181,20 @@ fun MonitorScreen(
                     text = "即時氣壓：$pText  |  基準 P₀：$p0Text",
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (kotlin.math.abs(uiState.pressureDriftOffsetHpa) >= 0.005f) {
+                    Text(
+                        text = "自動氣壓漂移補償：${"%+.3f".format(uiState.pressureDriftOffsetHpa)} hPa",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (uiState.isForegroundServiceActive) {
+                    Text(
+                        text = "背景前景服務：運行中（鎖屏持續監測／待命）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 

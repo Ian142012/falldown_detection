@@ -32,6 +32,7 @@ data class AppPreferences(
     val targetIp: String = "",
     val targetPort: Int = LanMessage.DEFAULT_PORT,
     val autoCallEnabled: Boolean = true,
+    val experimentalAutoHangupEnabled: Boolean = false,
     val fallHeightDropThresholdM: Float = DetectorConfig().fallHeightDropThresholdM,
     val alertCountdownSeconds: Int = DetectorConfig().alertCountdownSeconds,
     val exportFolderUri: String? = null,
@@ -54,6 +55,7 @@ class AppPreferencesRepository(private val context: Context) {
         val TARGET_IP = stringPreferencesKey("target_ip")
         val TARGET_PORT = intPreferencesKey("target_port")
         val AUTO_CALL_ENABLED = booleanPreferencesKey("auto_call_enabled")
+        val EXPERIMENTAL_AUTO_HANGUP_ENABLED = booleanPreferencesKey("experimental_auto_hangup_enabled")
         val FALL_HEIGHT_DROP_THRESHOLD_M = floatPreferencesKey("fall_height_drop_threshold_m")
         val ALERT_COUNTDOWN_SECONDS = intPreferencesKey("alert_countdown_seconds")
         val EXPORT_FOLDER_URI = stringPreferencesKey("export_folder_uri")
@@ -74,6 +76,7 @@ class AppPreferencesRepository(private val context: Context) {
             targetIp = prefs[Keys.TARGET_IP] ?: "",
             targetPort = prefs[Keys.TARGET_PORT] ?: LanMessage.DEFAULT_PORT,
             autoCallEnabled = prefs[Keys.AUTO_CALL_ENABLED] ?: true,
+            experimentalAutoHangupEnabled = prefs[Keys.EXPERIMENTAL_AUTO_HANGUP_ENABLED] ?: false,
             fallHeightDropThresholdM = prefs[Keys.FALL_HEIGHT_DROP_THRESHOLD_M]
                 ?: DetectorConfig().fallHeightDropThresholdM,
             alertCountdownSeconds = prefs[Keys.ALERT_COUNTDOWN_SECONDS]
@@ -112,11 +115,13 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun updateDetectorSettings(
         autoCallEnabled: Boolean,
+        experimentalAutoHangupEnabled: Boolean,
         fallHeightDropThresholdM: Float,
         alertCountdownSeconds: Int
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.AUTO_CALL_ENABLED] = autoCallEnabled
+            prefs[Keys.EXPERIMENTAL_AUTO_HANGUP_ENABLED] = experimentalAutoHangupEnabled
             prefs[Keys.FALL_HEIGHT_DROP_THRESHOLD_M] = fallHeightDropThresholdM
             prefs[Keys.ALERT_COUNTDOWN_SECONDS] = alertCountdownSeconds
         }

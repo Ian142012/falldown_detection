@@ -53,7 +53,7 @@ fun SettingsScreen(
     onPingCaregiver: (targetIp: String, targetPort: Int, deviceName: String) -> Unit,
     onRefreshLocalIp: () -> Unit,
     onToggleReceiver: (Boolean) -> Unit,
-    onSaveDetectorSettings: (autoCall: Boolean, dropThresholdM: Float, countdownSec: Int) -> Unit,
+    onSaveDetectorSettings: (autoCall: Boolean, experimentalAutoHangup: Boolean, dropThresholdM: Float, countdownSec: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -63,6 +63,9 @@ fun SettingsScreen(
     var targetIp by remember(prefs.targetIp) { mutableStateOf(prefs.targetIp) }
     var targetPortText by remember(prefs.targetPort) { mutableStateOf(prefs.targetPort.toString()) }
     var autoCall by remember(prefs.autoCallEnabled) { mutableStateOf(prefs.autoCallEnabled) }
+    var experimentalAutoHangup by remember(prefs.experimentalAutoHangupEnabled) {
+        mutableStateOf(prefs.experimentalAutoHangupEnabled)
+    }
     var dropThresholdText by remember(prefs.fallHeightDropThresholdM) {
         mutableStateOf(prefs.fallHeightDropThresholdM.toString())
     }
@@ -425,6 +428,22 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasCallPerm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("實驗性：去電 10 秒後嘗試自動掛斷", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = experimentalAutoHangup,
+                        onCheckedChange = { experimentalAutoHangup = it }
+                    )
+                }
+                Text(
+                    text = "平台限制說明：Android 10+ 無法僅靠公開通話狀態分辨「響鈴中」與「已接聽」，且部分 OEM 會阻擋 TelecomManager.endCall()；建議以子網 TCP ACK 作為主要送達確認。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
                     value = dropThresholdText,
                     onValueChange = { dropThresholdText = it },
@@ -441,9 +460,9 @@ fun SettingsScreen(
                 )
                 Button(
                     onClick = {
-                        val dropM = dropThresholdText.toFloatOrNull() ?: 0.45f
+                        val dropM = dropThresholdText.toFloatOrNull() ?: 0.65f
                         val sec = countdownText.toIntOrNull()?.coerceIn(3, 60) ?: 10
-                        onSaveDetectorSettings(autoCall, dropM, sec)
+                        onSaveDetectorSettings(autoCall, experimentalAutoHangup, dropM, sec)
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -457,6 +476,10 @@ fun SettingsScreen(
                 val needed = buildList {
                     add(Manifest.permission.READ_CONTACTS)
                     add(Manifest.permission.CALL_PHONE)
+                    if (experimentalAutoHangup) {
+                        add(Manifest.permission.ANSWER_PHONE_CALLS)
+                        add(Manifest.permission.READ_PHONE_STATE)
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         add(Manifest.permission.POST_NOTIFICATIONS)
                     }

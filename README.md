@@ -1,4 +1,4 @@
-# FallingDownDetection — 基於多感測器訊號分析與氣壓高度參照之 Android 姿態辨識與跌倒偵測系統
+# BaroFall — 基於多感測器訊號分析與氣壓高度參照之 Android 姿態辨識與跌倒偵測系統
 
 > 本專案為 Android 平台的即時姿態辨識與跌倒偵測應用程式，結合**加速度計 (Accelerometer)**、**陀螺儀 (Gyroscope)** 與**高精度氣壓計 (Barometer)**，以預先收集的動作 Pattern 進行數值化訊號分析，並以**相對地面氣壓高度變化**作為核心判別依據，在偵測到跌倒時透過本機警示、指定聯絡人通話與**區域網路子網 IP 綁定訊息**即時通知照顧者。
 
@@ -167,4 +167,34 @@ app/src/main/
 | **Phase 1** | 多感測器時間對齊 (`HardwareSensorDataSource`)、地面氣壓校準 (`BarometerMath`)、離線重播 (`CsvReplaySensorDataSource`)、分層動作選擇器、SAF 自訂匯出資料夾 (`/storage/emulated/0/patterns`) 與資料清洗腳本 (`scripts/clean_patterns.py`，26 筆實機 Pattern 匯入 `assets/patterns/`) | ✅ 已完成 |
 | **Phase 2** | 純 Kotlin 訊號前處理 (`SignalPreprocessor`)、滑動視窗 (`SlidingWindowBuffer`)、特徵萃取 (`FeatureExtractor`)、模板比對 (`PatternMatcher`)、混合式姿態/跌倒分類器 (`PostureClassifier`，含跌倒狀態維持鎖定) 與 14 項 JVM 單元測試 | ✅ 已完成 |
 | **Phase 3** | 跌倒 10 秒倒數警示 (`AlertStateMachine`、含取消後 3 秒雙重確認安全機制)、指定照顧者撥號 (`CaregiverDialer`)、區域網路子網 TCP 通訊 (`LanAlertSender` / `LanAlertReceiver` / `LocalIpProvider`) 與 23 項 JVM 單元測試 | ✅ 已完成 |
-| **Phase 4** | 背景前景服務 (`FallMonitorService`)、鎖屏監測與端對端實機回歸測試 | ⏳ 待實作 |
+| **Phase 4** | 背景前景服務 (`FallMonitorService` + `BaroFallRuntime` + `PARTIAL_WAKE_LOCK` + 鎖屏全螢幕倒數喚醒)、大氣壓時間漂移補償（無重力偏差靜止追蹤 + 相對高度落點保護 + 4 小時校準提醒）、實驗性 10 秒去電掛斷開關與 26 項 JVM 單元測試 | ✅ 已完成（實機整合驗證與漂移修復完成） |
+
+### DetectorConfig 建議參數值
+
+| 參數 | 預設建議值 | 說明 |
+| :--- | :--- | :--- |
+| `sampleRateHz` / `windowDurationMs` / `windowStepMs` | `50 Hz` / `2500 ms` / `500 ms` | 50 Hz 對齊取樣、2.5 秒滑動視窗、0.5 秒步長 |
+| `pressureEmaAlpha` | `0.18f` | 氣壓高度 $\Delta h$ 指數平滑係數 |
+| `impactAccThresholdMs2` / `gyroFlipThresholdRadS` | `24.0f` / `5.0f` | 撞擊峰值與翻轉角速度門檻（含椅子後仰跌倒） |
+| `fallHeightDropThresholdM` / `groundProximityMaxM` | `0.65f` / `0.25f` | 視窗內高度驟降與接近地面高度門檻 |
+| `standingDriftWarmupWindows` / `driftEmaAlpha` | `20` (10s) / `0.02f` | 連續靜止（`accStd < 0.35`、`gyroMax < 0.8`）10 秒後啟動大氣壓漂移補償，時間常數約 25 秒 |
+| `calibrationStaleWarningHours` | `4` | 超過 4 小時未重新校準 $P_0$ 時於 UI 提示重新校準 |
+
+### 實機驗證結果與測試說明
+
+| 測試項目 | 實機結果 | 說明與處置 |
+| :--- | :--- | :--- |
+| **背景前景服務與鎖屏待命** | ✅ 通過 | 受照顧者端監測與照顧者端接收皆可透過 `FallMonitorService` 於背景／鎖屏持續運作，通知列顯示即時狀態與「停止」按鈕 |
+| **無氣壓計裝置提示** | ✅ 通過 | 缺少 `TYPE_PRESSURE` 之實機正確顯示警告橫幅並引導切換至「離線重播」分頁 |
+| **子網 TCP 通訊 (`FALL_ALERT` / `ACK`)** | ✅ 通過 | 兩台實機連入同一區域網路後可正常觸發並送達跌倒警報 |
+| **靜置 10 分鐘大氣壓漂移** | 🔧 已修復待複測 | 實測曾於靜置 10 分鐘後由 `0.90 m` 漂移至 `2.30 m`。原因為實機加速度計重力偏差導致 `accSma >= 0.35` 阻斷漂移補償，且原 `0.005f` 追蹤過慢。已改用無重力偏差依賴的 `accStd < 0.35` 靜止判定、`20` 視窗（10 秒）暖機與 `driftEmaAlpha = 0.02f`，並通過 10 分鐘模擬單元測試（維持於 `0.90 m` 附近） |
+| **實驗性 10 秒去電自動掛斷** | ⚠️ 硬體／系統限制 | 實機開啟後仍無法自動掛斷，確認受限於 Android 10+ 與 OEM 對非系統預設撥號 App 呼叫 `TelecomManager.endCall()` 之硬限制；維持以子網 TCP `ACK` 為主要送達確認機制 |
+| **權限拒絕降級測試** | ⏳ 暫未執行 | 請依下方步驟於實機進行手動驗證 |
+
+#### 權限拒絕降級測試步驟（實機手動測試指南）
+
+1. 開啟手機系統 **設定 → 應用程式 → BaroFall 跌倒偵測 → 權限**，手動將 **電話 (`CALL_PHONE`)**、**通知 (`POST_NOTIFICATIONS`)** 與 **聯絡人 (`READ_CONTACTS`)** 設為「不允許」。
+2. 返回 App 進入「設定」分頁：
+   - 確認「撥號權限」顯示紅色提醒（未授權 `CALL_PHONE`，將降級開啟系統撥號畫面），且點擊「從系統聯絡人選擇」時顯示引導提示、不會閃退。
+3. 進入「即時監測」點擊「模擬跌倒警示」並點擊「立即求救」（或等待倒數結束）：
+   - 確認 App 不會拋出 `SecurityException` 閃退，且會自動開啟系統撥號盤（`Intent.ACTION_DIAL` 預填照顧者號碼）並同步發送子網 TCP 警示。

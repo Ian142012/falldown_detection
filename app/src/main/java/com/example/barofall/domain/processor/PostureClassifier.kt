@@ -9,7 +9,8 @@ data class ClassificationResult(
     val posture: PostureState,
     val confidence: Float,
     val features: WindowFeatures,
-    val smoothedDeltaHM: Float
+    val smoothedDeltaHM: Float,
+    val pressureDriftOffsetHpa: Float = 0f
 )
 
 /**
@@ -31,6 +32,12 @@ class PostureClassifier(
     private var pendingCount: Int = 0
     private var fallRecoveryCount: Int = 0
 
+    private var lastConfiguredBasePressureHpa: Float? = null
+    private var pressureDriftOffsetHpa: Float = 0f
+    private var consecutiveSteadyStandingWindows: Int = 0
+    private var standingAnchorPressureHpa: Float? = null
+    private var recentSteadyDeltaHM: Float? = null
+
     fun updatePatternMatcher(matcher: PatternMatcher) {
         patternMatcher = matcher
     }
@@ -42,6 +49,11 @@ class PostureClassifier(
         pendingPosture = null
         pendingCount = 0
         fallRecoveryCount = 0
+        lastConfiguredBasePressureHpa = null
+        pressureDriftOffsetHpa = 0f
+        consecutiveSteadyStandingWindows = 0
+        standingAnchorPressureHpa = null
+        recentSteadyDeltaHM = null
     }
 
     /**
@@ -68,10 +80,46 @@ class PostureClassifier(
      * a sliding window completes, or `null` while waiting for the next step.
      */
     fun processFrame(frame: SensorFrame, basePressureHpa: Float): ClassificationResult? {
-        val processed = preprocessor.process(frame, basePressureHpa)
+        if (lastConfiguredBasePressureHpa != basePressureHpa) {
+            lastConfiguredBasePressureHpa = basePressureHpa
+            pressureDriftOffsetHpa = 0f
+            consecutiveSteadyStandingWindows = 0
+            standingAnchorPressureHpa = null
+            recentSteadyDeltaHM = null
+        }
+        val effectiveBasePressure = basePressureHpa + pressureDriftOffsetHpa
+        val processed = preprocessor.process(frame, effectiveBasePressure)
         val window = windowBuffer.addAndMaybeEmit(processed) ?: return null
         val features = FeatureExtractor.extract(window)
+        updateDriftCompensation(features, window)
         return classifyWindow(features, processed.smoothedDeltaHM)
+    }
+
+    private fun updateDriftCompensation(features: WindowFeatures, window: List<ProcessedFrame>) {
+        // Use variance-based stillness (accStd & gyroMax) rather than accSma against 9.81,
+        // so real-device accelerometer gravity bias does not block drift compensation.
+        val isSteadyStationary = features.accStd < 0.35f &&
+            features.gyroMax < 0.8f &&
+            abs(features.deltaHWindow) < 0.20f
+
+        if (!isSteadyStationary) {
+            consecutiveSteadyStandingWindows = 0
+            standingAnchorPressureHpa = null
+            return
+        }
+
+        consecutiveSteadyStandingWindows++
+        val windowMeanPressure = window.map { it.frame.pressureHpa.toDouble() }.average().toFloat()
+        val anchor = standingAnchorPressureHpa
+        if (anchor == null) {
+            standingAnchorPressureHpa = windowMeanPressure
+        } else if (config.driftCompensationEnabled &&
+            consecutiveSteadyStandingWindows >= config.standingDriftWarmupWindows
+        ) {
+            val driftStep = (windowMeanPressure - anchor) * config.driftEmaAlpha.coerceIn(0.001f, 0.05f)
+            pressureDriftOffsetHpa += driftStep
+            standingAnchorPressureHpa = anchor + driftStep
+        }
     }
 
     fun classifyWindow(features: WindowFeatures, smoothedDeltaHM: Float = features.deltaHEnd): ClassificationResult {
@@ -127,11 +175,16 @@ class PostureClassifier(
             stablePosture
         }
 
+        if (rawPosture == PostureState.STANDING || rawPosture == PostureState.WALKING) {
+            recentSteadyDeltaHM = features.deltaHEnd
+        }
+
         return ClassificationResult(
             posture = outputPosture,
             confidence = confidence,
             features = features,
-            smoothedDeltaHM = smoothedDeltaHM
+            smoothedDeltaHM = smoothedDeltaHM,
+            pressureDriftOffsetHpa = pressureDriftOffsetHpa
         )
     }
 
@@ -145,7 +198,12 @@ class PostureClassifier(
 
         val hasBaroDrop = f.deltaHWindow <= -config.fallHeightDropThresholdM &&
             f.minVerticalVelocityMs <= -0.15f
-        val isNearGround = f.deltaHEnd <= config.groundProximityMaxM
+        val isNearAbsoluteGround = f.deltaHEnd <= config.groundProximityMaxM
+        val isNearRelativeGround = recentSteadyDeltaHM?.let { steadyDelta ->
+            f.deltaHEnd <= (steadyDelta - config.fallHeightDropThresholdM * 0.85f) &&
+                f.postPeakAccStd < 2.5f
+        } ?: false
+        val isNearGround = isNearAbsoluteGround || isNearRelativeGround
         val notContinuousRunning = f.postPeakAccStd < 8.5f
 
         // 1. Fall Detection (requires BOTH kinematic impact/flip AND barometric Δh drop near ground)
@@ -156,7 +214,7 @@ class PostureClassifier(
         }
 
         // 2. Standing (strictly stationary: very low variance, low angular velocity, minimal Δh change)
-        if (f.accStd < 0.42f && f.gyroMax < 1.1f && abs(f.deltaHWindow) < 0.20f && f.accSma < 0.35f) {
+        if (f.accStd < 0.42f && f.gyroMax < 1.1f && abs(f.deltaHWindow) < 0.20f && f.accMean in 8.8f..10.8f) {
             return PostureState.STANDING to 0.90f
         }
 

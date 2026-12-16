@@ -69,10 +69,9 @@ data class SensorFrame(
 
 ## 階段式實作計畫 (Phased Implementation Plan)
 
-> **目前進度快照（2026-12-15）**：**Phase 0、Phase 1、Phase 2、Phase 3 已完成並通過 JVM 單元測試（23/23）與 `assembleDebug`**；下一步請從 **Phase 4（背景前景服務、大氣壓漂移補償、門檻微調與端對端實機回歸測試）** 接續實作。
-> - `DetectorConfig` 目前預設：`gyroFlipThresholdRadS = 5.0f`、`fallHeightDropThresholdM = 0.65f`、`groundProximityMaxM = 0.25f`。
-> - `app/src/main/assets/patterns/` 已透過 `scripts/clean_patterns.py` 清洗匯入 26 筆實機序列（含 `FALL_DETECTED`、`LIE_TRANSITION`、`SIT_TRANSITION`、`WALKING`、`RUNNING`、`STANDING`），並修正 `HardwareSensorDataSource` 首筆氣壓暖機等待。
-> - Phase 3 已補齊：跌倒取消（「我沒事」）後 3 秒無高度變化雙重確認解除 `FALL_DETECTED` 鎖定並轉為 `LIE_TRANSITION`/`SIT_TRANSITION`、`autoCallEnabled` 預設開啟並顯示 `CALL_PHONE` 授權狀態、以及子網通訊按鈕等高排版修正。
+> **目前進度快照（2026-12-16）**：**Phase 0–4 已實作完成並通過 JVM 單元測試（26/26）與 `assembleDebug`**。
+> - `DetectorConfig` 目前預設：`gyroFlipThresholdRadS = 5.0f`、`fallHeightDropThresholdM = 0.65f`、`groundProximityMaxM = 0.25f`、`standingDriftWarmupWindows = 20`（10s）、`driftEmaAlpha = 0.02f`、`calibrationStaleWarningHours = 4`。
+> - 實機驗證回饋：後台前景服務與鎖屏待命可用、無氣壓計實機提示可用、子網 TCP 警報正常觸發；實驗性去電自動掛斷受限於 Android 10+／OEM 硬限制無法生效；靜置 10 分鐘漂移問題（`0.90m -> 2.30m`）已定位為加速度計重力偏差阻斷補償且追蹤過慢，已於 `PostureClassifier` 與 `DetectorConfig` 修復。
 
 ### Phase 0：專案骨架、權限管理與基礎 UI 導覽（✅ 已完成）
 
@@ -183,11 +182,12 @@ data class SensorFrame(
      - **可行解法**：若要實作此功能，須 (a) 申請 `ANSWER_PHONE_CALLS` + `READ_PHONE_STATE` 並實作實驗性可選開關（僅在支援 `TelecomManager.endCall()` 且未進入通話時嘗試掛斷），或 (b) 透過 `RoleManager.ROLE_DIALER` / `InCallService` 取得精確去電狀態（`Call.STATE_DIALING` / `STATE_ACTIVE`）後再安全執行 10 秒逾時掛斷；一般模式下建議維持以子網 TCP `FALL_ALERT` + `ACK` 作為主要可程式化送達確認機制。
    - 使用團隊預先收集的完整 Pattern 集與實機測試，微調 `DetectorConfig` 中的高度驟降門檻、撞擊門檻與靜止時間，並記錄最終建議值於程式註解與 `README.md`。
 3. **端對端回歸測試清單**：
-   - [ ] 無氣壓計模擬測試：顯示提示且離線重播可用。
-   - [ ] 地面氣壓校準後重新啟動 App：基準值 $P_0$ 正確保留。
-   - [ ] 連續執行 8 種姿態與椅子後仰跌倒 Pattern：分類與跌倒觸發正確。
-   - [ ] 螢幕關閉狀態下（前景服務運行中）觸發跌倒：可正常喚醒通知／警報並發送子網訊息。
-   - [ ] 撥號與子網訊息權限被拒時：顯示清楚引導，不發生 `SecurityException` 閃退。
+   - [x] 無氣壓計實機／模擬測試：顯示提示且離線重播可用（實機已驗證）。
+   - [x] 地面氣壓校準後重新啟動 App：基準值 $P_0$ 正確保留。
+   - [x] 連續執行 8 種姿態與椅子後仰跌倒 Pattern：分類與跌倒觸發正確（26 項 JVM 單元測試通過）。
+   - [x] 螢幕關閉狀態下（前景服務運行中）觸發跌倒／待命：可正常維持背景監測／接收並發送子網訊息（實機已驗證）。
+   - [ ] 靜置 10 分鐘大氣壓漂移修復實機複測：確認修復後估算高度維持於基準附近（單元測試已通過，待實機複測）。
+   - [ ] 撥號與子網訊息權限被拒時：於系統設定撤銷 `CALL_PHONE`／`POST_NOTIFICATIONS`／`READ_CONTACTS` 後觸發警示，確認顯示清楚引導並降級為 `ACTION_DIAL`，不發生 `SecurityException` 閃退（步驟已補充於 `README.md`）。
 
 ## 常見實作陷阱與除錯建議 (Known Pitfalls)
 

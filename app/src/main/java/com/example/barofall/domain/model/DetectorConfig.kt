@@ -15,7 +15,11 @@ data class DetectorConfig(
     val fallHeightDropThresholdM: Float = 0.65f,
     val groundProximityMaxM: Float = 0.25f,
     val stairsSlopeThresholdMs: Float = 0.12f,
-    val alertCountdownSeconds: Int = 10
+    val alertCountdownSeconds: Int = 10,
+    val driftCompensationEnabled: Boolean = true,
+    val standingDriftWarmupWindows: Int = 20, // 20 * 0.5s = 10s of stationary state
+    val driftEmaAlpha: Float = 0.02f,
+    val calibrationStaleWarningHours: Int = 4
 ) {
     val frameIntervalMs: Long get() = 1000L / sampleRateHz
     val windowFrameCount: Int get() = ((windowDurationMs * sampleRateHz) / 1000L).toInt()

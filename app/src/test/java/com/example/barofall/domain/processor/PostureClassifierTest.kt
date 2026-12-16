@@ -208,4 +208,95 @@ class PostureClassifierTest {
             "Expected transition posture, got ${sitResults.map { it.posture }}"
         )
     }
+
+    @Test
+    fun `steady standing compensates slow atmospheric pressure drift`() {
+        val config = DetectorConfig(
+            driftCompensationEnabled = true,
+            standingDriftWarmupWindows = 10,
+            driftEmaAlpha = 0.05f
+        )
+        val classifier = PostureClassifier(config)
+        val baseP0 = 1013.25f
+
+        // Simulate 60s (3000 frames @ 50Hz) of steady standing at ~1.0m (-0.12 hPa)
+        // while atmospheric pressure slowly drifts by -0.36 hPa (would be ~4.0m without compensation)
+        var lastResult: ClassificationResult? = null
+        for (i in 0 until 3000) {
+            val t = i * 20L
+            val progress = (i / 3000f)
+            val pressure = (baseP0 - 0.12f) - progress * 0.36f
+            val frame = SensorFrame(t, 0.02f, 9.81f, 0.02f, 0.01f, 0.01f, 0.01f, pressure)
+            classifier.processFrame(frame, baseP0)?.let { lastResult = it }
+        }
+        val result = lastResult!!
+        assertEquals(PostureState.STANDING, result.posture)
+        assertTrue(
+            result.pressureDriftOffsetHpa < -0.10f,
+            "Expected negative drift offset compensating pressure drop, got ${result.pressureDriftOffsetHpa}"
+        )
+        assertTrue(
+            result.smoothedDeltaHM < 2.5f,
+            "Expected compensated Δh to stay well below 4.0m uncompensated drift, got ${result.smoothedDeltaHM}"
+        )
+    }
+
+    @Test
+    fun `fall triggers via relative ground drop even with uncompensated baseline drift`() {
+        val config = DetectorConfig(driftCompensationEnabled = false)
+        val classifier = PostureClassifier(config)
+        val baseP0 = 1013.25f
+
+        // 3s steady standing with +3.0m drifted reading (~4.0m => -0.48 hPa from P0)
+        for (i in 0 until 150) {
+            val frame = SensorFrame(i * 20L, 0.02f, 9.81f, 0.02f, 0.01f, 0.01f, 0.01f, baseP0 - 0.48f)
+            classifier.processFrame(frame, baseP0)
+        }
+
+        // Fall: 1.0m drop (-0.48 hPa -> -0.36 hPa) with impact + flip + post-fall stillness
+        val fallResults = mutableListOf<ClassificationResult>()
+        for (i in 0 until 150) {
+            val t = (150 + i) * 20L
+            val pressure = when {
+                i < 20 -> baseP0 - 0.48f
+                i < 45 -> baseP0 - 0.48f + ((i - 20) / 25f) * 0.12f
+                else -> baseP0 - 0.36f
+            }
+            val accY = when (i) {
+                in 25..30 -> 3.5f // free-fall dip
+                in 35..38 -> 28.0f // impact peak
+                else -> 9.81f
+            }
+            val gyroX = if (i in 25..40) 5.8f else 0.02f
+            val frame = SensorFrame(t, 0.1f, accY, 0.1f, gyroX, 0.1f, 0.1f, pressure)
+            classifier.processFrame(frame, baseP0)?.let { fallResults.add(it) }
+        }
+        assertTrue(
+            fallResults.any { it.posture == PostureState.FALL_DETECTED },
+            "Expected FALL_DETECTED despite drifted baseline, got ${fallResults.map { it.posture }}"
+        )
+    }
+
+    @Test
+    fun `10-minute stationary device with accelerometer gravity bias stays near 0_9m`() {
+        val classifier = PostureClassifier(DetectorConfig())
+        val baseP0 = 1013.25f
+
+        // 10 minutes @ 50Hz = 30,000 frames; device has +0.45 m/s^2 gravity bias (10.26 m/s^2)
+        // resting at 0.90m (-0.107 hPa) while atmospheric pressure drifts -0.17 hPa (would reach ~2.3m).
+        var lastResult: ClassificationResult? = null
+        for (i in 0 until 30_000) {
+            val t = i * 20L
+            val progress = i / 30_000f
+            val pressure = (baseP0 - 0.107f) - progress * 0.17f
+            val frame = SensorFrame(t, 0.05f, 10.26f, 0.05f, 0.02f, 0.01f, 0.01f, pressure)
+            classifier.processFrame(frame, baseP0)?.let { lastResult = it }
+        }
+        val result = lastResult!!
+        assertEquals(PostureState.STANDING, result.posture)
+        assertTrue(
+            result.smoothedDeltaHM in 0.75f..1.10f,
+            "Expected Δh to remain near 0.90m despite 10-min drift & acc bias, got ${result.smoothedDeltaHM}"
+        )
+    }
 }

@@ -1,9 +1,11 @@
 package com.example.barofall
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,6 +30,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.barofall.domain.alert.AlertPhase
 import com.example.barofall.ui.BaroFallViewModel
 import com.example.barofall.ui.alert.CaregiverIncomingAlertDialog
 import com.example.barofall.ui.alert.FallAlertOverlay
@@ -66,6 +69,16 @@ fun BaroFallApp(viewModel: BaroFallViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    LaunchedEffect(uiState.alertStatus.phase) {
+        val activity = context as? ComponentActivity ?: return@LaunchedEffect
+        val isCountdown = uiState.alertStatus.phase == AlertPhase.FALL_COUNTDOWN
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            activity.setShowWhenLocked(isCountdown)
+            activity.setTurnScreenOn(isCountdown)
+        }
+    }
 
     fun navigateToTab(tab: AppTab) {
         navController.navigate(tab.route) {
